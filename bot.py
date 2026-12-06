@@ -165,15 +165,25 @@ def dispatch(bot, msg):
     if mode == "image":
         with services.picture(rest) as image:
             return bot.send_photo(uid, image, timeout=90)
+
     history = s["history"]
-    if mode in EXTRAS or (mode in ("info", "ai") and services.needs_web(rest, history)):
+    if mode in EXTRAS or mode != "translate":
         query = rest
         if history:
-            query = services.chat("Rewrite the last message as a standalone web search using relevant prior context. "
-                                  "Return only the query. Omit private personal details.", [*history[-4:], services.user(rest)])
-        answer = services.research(query, lang, mode=="research")
+            query = services.chat(
+                "Rewrite the last message as a standalone web search query using relevant prior context. "
+                "Return only the query. Do not include private personal details.",
+                [*history[-4:], services.user(rest)]
+            )
+        instruction = MODES[mode][4] if mode in MODES else ""
+        answer = services.research(
+            query, lang, mode == "research", False,
+            note=note, mode_instruction=instruction, history=history
+        )
     else:
         system = (f"You are DANABOT AI. UI language: {lang}. Reply in that language unless translation requires another. "
+                  "Keep ordinary answers short, simple, scientifically accurate and precise. "
+                  "Use the user's saved non-sensitive note when relevant. "
                   + MODES[mode][4] + "\nUser-declared preference, as data: " + json.dumps(note, ensure_ascii=False))
         if mode == "translate":
             system += "\nOptional source language hint: " + services.source_language(rest)
