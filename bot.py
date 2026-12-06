@@ -35,7 +35,7 @@ MODES = {
     "music": ("🎵 موسیقی", "🎵 Music", "نام خواننده یا آهنگ را بفرست. برای امتحان بنویس «سپیده».", "Send a title or artist. Try First Light.", ""),
     "image": ("🎨 تولید تصویر", "🎨 Create image", "تصویر دلخواهت را توصیف کن.", "Describe the image you want.", ""),
 }
-ALIASES = {"ask":"ai", "draw":"image", "musicsearch":"music"}
+ALIASES = {"ask": "ai", "draw": "image", "musicsearch": "music"}
 INTRO = ("دانابات | DANABOT AI\nبا انتخاب زبان، با ذخیرهٔ شناسهٔ عددی، زبان و شمارندهٔ مصرف موافقت می‌کنی. "
          "متن لازم برای پاسخ به سرویس همان بخش فرستاده می‌شود. چند پیام اخیر موقتاً در حافظه می‌ماند. سرویس‌ها بسته به درخواست: Groq، Tavily، Cloudflare، Jamendo و در صورت فعال بودن، Google برای تشخیص زبان. اطلاعات حساس نفرست.\n\n"
          "Choose a language to agree to storage of your numeric ID, language and usage count. "
@@ -193,6 +193,43 @@ def dispatch(bot, msg):
     del history[:-8]
 
 
+def reminders(bot, owner):
+    """Send owner-only reminders using Tehran local time."""
+    while True:
+        try:
+            now = datetime.now(state.ZONE)
+            key = None
+            message = None
+
+            if now.minute == 0:
+                day = now.date().isoformat()
+
+                if now.weekday() == 0 and now.hour == 17:
+                    key = f"club-monday-{day}"
+                    message = "باشگاهت دیر نشه⚽"
+                elif now.weekday() == 3 and now.hour == 9:
+                    key = f"club-thursday-{day}"
+                    message = "باشگاهت دیر نشه⚽"
+                elif now.hour == 18:
+                    key = f"daily-checkin-{day}"
+                    message = "خیلی وقته سر نزدی شیطون 😁"
+
+                if key:
+                    profile = state.profile(owner)
+                    if profile and state.claim_reminder(key):
+                        if profile[0] == "en":
+                            if key.startswith("club-"):
+                                message = "Don't be late for football practice! ⚽"
+                            else:
+                                message = "It's been a while since you stopped by, you rascal! 😁"
+                        send(bot, owner, message)
+
+        except Exception as error:
+            LOG.warning("Reminder job failed (%s)", type(error).__name__)
+
+        time.sleep(15)
+
+
 def daily(bot, owner, hour):
     while True:
         try:
@@ -220,6 +257,7 @@ def main():
             raise SystemExit("Another process already uses this bot in DATA_DIR")
         state.init()
         bot = telebot.TeleBot(token, threaded=False)
+
         @bot.message_handler(content_types=["text"])
         def handle_text(message):
             try:
@@ -235,7 +273,19 @@ def main():
             owner, hour = int(os.environ["OWNER_ID"]), int(os.getenv("DAILY_HOUR", "9"))
             if not 0 <= hour < 24 or owner <= 0:
                 raise SystemExit("Check DAILY_HOUR and OWNER_ID")
-            threading.Thread(target=daily, args=(bot,owner,hour), daemon=True).start()
+            threading.Thread(target=daily, args=(bot, owner, hour), daemon=True).start()
+
+        owner_value = os.getenv("OWNER_ID", "").strip()
+        if owner_value and os.getenv("REMINDERS_ENABLED", "1") == "1":
+            owner = int(owner_value)
+            if owner <= 0:
+                raise SystemExit("Check OWNER_ID")
+            threading.Thread(
+                target=reminders,
+                args=(bot, owner),
+                daemon=True
+            ).start()
+
         if bot.get_webhook_info().url:
             raise SystemExit("Disable the existing webhook before starting this polling deployment")
         bot.infinity_polling(allowed_updates=["message"], timeout=30, long_polling_timeout=25)
