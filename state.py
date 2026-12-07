@@ -35,7 +35,8 @@ def init():
             CREATE TABLE IF NOT EXISTS profiles(
                 uid INTEGER PRIMARY KEY,
                 lang TEXT NOT NULL,
-                note TEXT DEFAULT ''
+                note TEXT DEFAULT '',
+                name TEXT DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS usage(
@@ -64,6 +65,15 @@ def init():
             ON tracked_messages(uid, created_at);
         """)
 
+        columns = {
+            row[1] for row in c.execute("PRAGMA table_info(profiles)")
+        }
+
+        if "name" not in columns:
+            c.execute(
+                "ALTER TABLE profiles ADD COLUMN name TEXT DEFAULT ''"
+            )
+
 
 def profile(uid):
     with db() as c:
@@ -71,6 +81,23 @@ def profile(uid):
             "SELECT lang,note FROM profiles WHERE uid=?",
             (uid,)
         ).fetchone()
+
+
+def user_name(uid):
+    with db() as c:
+        row = c.execute(
+            "SELECT name FROM profiles WHERE uid=?",
+            (uid,)
+        ).fetchone()
+        return row[0] if row and row[0] else ""
+
+
+def set_user_name(uid, name):
+    with db() as c:
+        c.execute(
+            "UPDATE profiles SET name=? WHERE uid=?",
+            (name, uid)
+        )
 
 
 def consent(uid, lang):
