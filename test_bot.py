@@ -100,23 +100,42 @@ class BotChecks(unittest.TestCase):
         self.assertTrue(state.claim("2026-12-04"))
         self.assertFalse(state.claim("2026-12-04"))
 
-    def test_direct_audio(self):
+        def test_music_unavailable_without_catalog_or_jamendo(self):
         self.message("English ✓")
-
-        def verify(uid, stream, **kwargs):
-            self.assertEqual(kwargs["title"], "First Light")
-            self.assertEqual(stream.read(3), b"ID3")
-
-        self.telegram.send_audio.side_effect = verify
-
         self.message("/musicsearch DANABOT AI")
-        self.telegram.send_audio.assert_called_once()
 
-        self.message("/music missing-title")
+        self.telegram.send_audio.assert_not_called()
         self.assertIn(
-            "No authorized",
+            "No authorized audio file found.",
             self.telegram.send_message.call_args.args[1]
         )
+
+    def test_music_sends_found_track(self):
+        self.message("English ✓")
+
+        audio = io.BytesIO(b"ID3-test-audio")
+        audio.name = "test.mp3"
+
+        with patch.object(
+            services,
+            "song",
+            return_value=(
+                "Test Track",
+                "Test Artist",
+                "Test credit",
+                audio
+            )
+        ):
+            self.message("/music Test Track")
+
+        self.telegram.send_audio.assert_called_once()
+        args = self.telegram.send_audio.call_args
+
+        self.assertEqual(args.args[0], 1)
+        self.assertEqual(args.kwargs["title"], "Test Track")
+        self.assertEqual(args.kwargs["performer"], "Test Artist")
+        self.assertEqual(args.kwargs["caption"], "Test credit")
+        self.assertTrue(audio.closed)
 
     def test_chat_modes_image_and_web(self):
         self.message("English ✓")
