@@ -208,31 +208,46 @@ def normalize(value):
 
 def song(query):
     needle = normalize(query)
-
     catalog = MUSIC / "catalog.json"
 
-    for row in json.loads(catalog.read_text(encoding="utf8")):
-        if needle and any(
-            needle in normalize(s)
-            for s in [
-                row["title"],
-                row["artist"],
-                *row.get("aliases", [])
-            ]
-        ):
-            path = (MUSIC / row["file"]).resolve()
+    if catalog.is_file():
+        try:
+            rows = json.loads(catalog.read_text(encoding="utf8"))
+        except (OSError, ValueError):
+            rows = []
 
-            if (
-                path.is_relative_to(MUSIC)
-                and path.is_file()
-                and path.stat().st_size <= 48_000_000
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+
+            title = str(row.get("title", ""))
+            artist = str(row.get("artist", ""))
+            aliases = row.get("aliases", [])
+
+            if not isinstance(aliases, list):
+                aliases = []
+
+            if needle and any(
+                needle in normalize(item)
+                for item in [title, artist, *aliases]
+                if isinstance(item, str)
             ):
-                return (
-                    row["title"],
-                    row["artist"],
-                    remove_links(row["credit"]),
-                    path.open("rb")
-                )
+                try:
+                    path = (MUSIC / row["file"]).resolve()
+
+                    if (
+                        path.is_relative_to(MUSIC.resolve())
+                        and path.is_file()
+                        and path.stat().st_size <= 48_000_000
+                    ):
+                        return (
+                            title,
+                            artist,
+                            remove_links(row.get("credit", "")),
+                            path.open("rb")
+                        )
+                except (KeyError, OSError, ValueError):
+                    continue
 
     client = os.getenv("JAMENDO_CLIENT_ID")
 
@@ -254,10 +269,10 @@ def song(query):
     response.raise_for_status()
     data = response.json()
 
-    if data["headers"]["status"] != "success":
-        raise ValueError("Music search unavailable")
+    if data.get("headers", {}).get("status") != "success":
+        return None
 
-    for track in data["results"]:
+    for track in data.get("results", []):
         license_url = track.get("license_ccurl", "")
         license_parts = urlparse(license_url)
 
@@ -282,10 +297,12 @@ def song(query):
             timeout=(8, 40)
         ) as audio:
             audio.raise_for_status()
-
             file = io.BytesIO()
 
             for chunk in audio.iter_content(65536):
+                if not chunk:
+                    continue
+
                 file.write(chunk)
 
                 if file.tell() > 48_000_000:
@@ -308,14 +325,13 @@ def song(query):
             file.name = "song.mp3"
 
             return (
-                track["name"],
-                track["artist_name"],
+                track.get("name", "آهنگ"),
+                track.get("artist_name", "هنرمند نامشخص"),
                 "",
                 file
             )
 
     return None
-
 
 def source_language(text):
     """Optional language detection."""
