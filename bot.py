@@ -221,6 +221,40 @@ def menu(bot, uid, lang_index):
     track_sent(uid, sent)
 
 
+def extract_name(text):
+    value = str(text or "").strip()
+
+    patterns = [
+        r"من\s+([\u0600-\u06FFA-Za-z]+(?:\s+[\u0600-\u06FFA-Za-z]+){0,2})\s+(?:هستم|ام)",
+        r"(?:اسم|نام)\s*من\s+([\u0600-\u06FFA-Za-z]+(?:\s+[\u0600-\u06FFA-Za-z]+){0,2})\s*(?:است|هست|می‌باشد)?",
+        r"(?:اسمم|نامم)\s+([\u0600-\u06FFA-Za-z]+(?:\s+[\u0600-\u06FFA-Za-z]+){0,2})",
+        r"my name is\s+([A-Za-z]+(?:\s+[A-Za-z]+){0,2})"
+    ]
+
+    for pattern in patterns:
+        match = re.search(pattern, value, re.I)
+        if match:
+            name = match.group(1).strip(" .،,!?؟")
+            if 2 <= len(name) <= 50:
+                return name
+
+    return ""
+
+
+def asks_name(text):
+    value = str(text or "").strip().lower()
+
+    patterns = (
+        "اسمم چیه", "اسم من چیه", "نامم چیست",
+        "نام من چیست", "من کی هستم",
+        "what is my name", "what's my name",
+        "who am i"
+    )
+
+    return any(item in value for item in patterns)
+
+
+
 def is_clear_request(text):
     value = re.sub(r"\s+", " ", str(text or "")).strip().lower()
 
