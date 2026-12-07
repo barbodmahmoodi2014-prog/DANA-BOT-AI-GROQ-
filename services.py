@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import requests
 
 MODEL = "openai/gpt-oss-120b"
-MUSIC = Path(__file__).resolve().parent / "music"
+MUSIC = Path(__file__).resolve().parent / "Music"
 
 
 def remove_links(text):
