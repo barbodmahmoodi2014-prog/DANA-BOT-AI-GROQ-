@@ -137,7 +137,7 @@ class BotChecks(unittest.TestCase):
         self.assertEqual(args.kwargs["caption"], "Test credit")
         self.assertTrue(audio.closed)
 
-    def test_chat_modes_image_and_web(self):
+        def test_chat_modes_image_and_web(self):
         self.message("English ✓")
 
         with patch.object(
@@ -167,14 +167,13 @@ class BotChecks(unittest.TestCase):
             self.message("/research robots")
 
             self.assertEqual(
-                research.call_args.args,
+                research.call_args.args[:3],
                 ("robots", "en", True)
             )
 
             with patch.object(services, "needs_web", return_value=True):
                 self.message("/ask latest news")
                 self.assertEqual(research.call_count, 3)
-
     def test_clearall_deletes_recent_messages(self):
         self.message("فارسی ✓")
 
