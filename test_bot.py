@@ -100,7 +100,8 @@ class BotChecks(unittest.TestCase):
         self.assertTrue(state.claim("2026-12-04"))
         self.assertFalse(state.claim("2026-12-04"))
 
-        def test_music_unavailable_without_catalog_or_jamendo(self):
+        
+    def test_music_unavailable_without_catalog_or_jamendo(self):
         self.message("English ✓")
         self.message("/musicsearch DANABOT AI")
 
@@ -137,7 +138,7 @@ class BotChecks(unittest.TestCase):
         self.assertEqual(args.kwargs["caption"], "Test credit")
         self.assertTrue(audio.closed)
 
-        def test_chat_modes_image_and_web(self):
+    def test_chat_modes_image_and_web(self):
         self.message("English ✓")
 
         with patch.object(
@@ -174,6 +175,7 @@ class BotChecks(unittest.TestCase):
             with patch.object(services, "needs_web", return_value=True):
                 self.message("/ask latest news")
                 self.assertEqual(research.call_count, 3)
+
     def test_clearall_deletes_recent_messages(self):
         self.message("فارسی ✓")
 
