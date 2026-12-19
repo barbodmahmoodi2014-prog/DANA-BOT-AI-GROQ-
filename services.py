@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import requests
 
 MODEL = "openai/gpt-oss-120b"
+IMAGE_MODEL = "gpt-image-2.6-flare"
 MUSIC = Path(__file__).resolve().parent / "Music"
 
 
@@ -41,10 +42,13 @@ def remove_links(text):
 def post(url, key, payload):
     response = requests.post(
         url,
-        headers={"Authorization": "Bearer " + os.environ[key]},
+        headers={
+            "Authorization": "Bearer " + os.environ[key]
+        },
         json=payload,
         timeout=(8, 90)
     )
+
     response.raise_for_status()
     return response
 
@@ -167,32 +171,60 @@ def needs_web(query, history):
 
 
 def picture(prompt):
+    """Generate an image using the official OpenAI Images API."""
+
+    api_key = os.getenv("OPENAI_API_KEY")
+
+    if not api_key:
+        raise RuntimeError(
+            "کلید OPENAI_API_KEY در تنظیمات هاست ثبت نشده است."
+        )
+
+    prompt = str(prompt or "").strip()
+
+    if not prompt:
+        raise ValueError("توضیح تصویر خالی است.")
+
+    # Translate Persian prompts into English when needed.
     if not prompt.isascii():
         prompt = chat(
-            "Translate the image description into English. "
-            "Return only the description.",
+            "Translate the image description into clear, detailed English. "
+            "Preserve all objects, people, locations, dates and visual details. "
+            "Return only the translated description.",
             [user(prompt)]
         )
 
-    account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
-
-    response = post(
-        f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/"
-        "@cf/black-forest-labs/flux-1-schnell",
-        "CLOUDFLARE_API_TOKEN",
-        {"prompt": prompt[:2048]}
+    response = requests.post(
+        "https://api.openai.com/v1/images/generations",
+        headers={
+            "Authorization": "Bearer " + api_key,
+            "Content-Type": "application/json"
+        },
+        json={
+            "model": IMAGE_MODEL,
+            "prompt": prompt[:30000],
+            "size": "1024x1024",
+            "quality": "high",
+            "n": 1,
+            "output_format": "png"
+        },
+        timeout=(15, 180)
     )
 
-    if response.headers.get("Content-Type", "").startswith("image/"):
-        data = response.content
-    else:
-        data = base64.b64decode(
-            response.json()["result"]["image"],
-            validate=True
+    response.raise_for_status()
+
+    result = response.json()
+    image_data = result["data"][0].get("b64_json")
+
+    if not image_data:
+        raise RuntimeError(
+            "OpenAI did not return image data."
         )
 
-    file = io.BytesIO(data)
-    file.name = "danabot.jpg"
+    image_bytes = base64.b64decode(image_data)
+
+    file = io.BytesIO(image_bytes)
+    file.name = "danabot.png"
 
     return file
 
@@ -212,7 +244,9 @@ def song(query):
 
     if catalog.is_file():
         try:
-            rows = json.loads(catalog.read_text(encoding="utf8"))
+            rows = json.loads(
+                catalog.read_text(encoding="utf8")
+            )
         except (OSError, ValueError):
             rows = []
 
@@ -246,6 +280,7 @@ def song(query):
                             remove_links(row.get("credit", "")),
                             path.open("rb")
                         )
+
                 except (KeyError, OSError, ValueError):
                     continue
 
@@ -333,6 +368,7 @@ def song(query):
 
     return None
 
+
 def source_language(text):
     """Optional language detection."""
     key = os.getenv("GOOGLE_TRANSLATE_API_KEY")
@@ -343,7 +379,9 @@ def source_language(text):
     try:
         result = requests.post(
             "https://translation.googleapis.com/language/translate/v2/detect",
-            headers={"X-Goog-Api-Key": key},
+            headers={
+                "X-Goog-Api-Key": key
+            },
             json={"q": text},
             timeout=(5, 12)
         )
