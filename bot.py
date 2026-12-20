@@ -726,7 +726,7 @@ def dispatch(bot, msg):
     
     if cmd == "about":
         about = (
-            "دانابات | هوش مصنوعی، فراتر از یک گفت‌وگو.\nسازنده و مالک: باربد محمودی",
+            "دانابات | هوش مصنوعی، فراتر از یک گفت‌وگو.\nسازنده و با افتخار مالک: باربد محمودی ",
             "DANABOT AI | AI beyond a conversation.\nCreator and owner: Barbod Mahmoodi"
         )[lang_index]
 
