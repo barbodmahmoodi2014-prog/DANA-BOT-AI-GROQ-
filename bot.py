@@ -769,27 +769,49 @@ def dispatch(bot, msg):
     if not raw.strip():
         return
 
-    try:
-        answer = services.chat(
-            raw,
-            history=sessions.get(uid, [])
+        try:
+        lang, note = profile
+        current = session(uid)
+        history = current["history"]
+
+        saved_name = state.user_name(uid)
+
+        system = (
+            f"You are DANABOT AI. Reply in {lang}. "
+            "Be accurate, useful and concise. "
+            "Never include URLs or source lists. "
+            "Use saved information only when relevant. "
+            "\nSaved user name: "
+            + json.dumps(saved_name, ensure_ascii=False)
+            + "\nSaved user information: "
+            + json.dumps(note, ensure_ascii=False)
         )
 
-        sessions.setdefault(uid, []).append({
-            "role": "user",
-            "content": raw
-        })
-        sessions[uid].append({
-            "role": "assistant",
-            "content": str(answer)
-        })
+        answer = services.chat(
+            system,
+            [*history, services.user(raw)]
+        )
 
-        bot.send_message(uid, str(answer))
+        answer = remove_links(answer)
+
+        if not answer:
+            raise RuntimeError("مدل پاسخ خالی برگرداند.")
+
+        history.extend([
+            services.user(raw),
+            {"role": "assistant", "content": answer}
+        ])
+
+        del history[:-8]
+
+        send(bot, uid, answer)
 
     except Exception:
-        bot.send_message(
+        LOG.exception("Text message processing failed for uid=%s", uid)
+        send(
+            bot,
             uid,
-            "در پردازش پیام مشکلی پیش آمد. دوباره تلاش کن."
+            "در پردازش پیام مشکلی پیش آمد. لطفاً دوباره تلاش کن."
         )
 
 
