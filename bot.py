@@ -1,4 +1,4 @@
-
+import os
 import fcntl
 import hashlib
 import json
@@ -17,6 +17,10 @@ from telebot import types
 
 import services
 import state
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+
+if not BOT_TOKEN:
+    raise RuntimeError("BOT_TOKEN تنظیم نشده است")
 
 telebot.logger.disabled = True
 LOG = logging.getLogger("danabot")
