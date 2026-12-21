@@ -10,10 +10,63 @@ from urllib.parse import urlparse
 
 import requests
 
-MODEL = "gpt-6.3-astra"
-IMAGE_MODEL = "gpt-image-2.6-flare"
+
+# =========================
+# AI MODELS
+# =========================
+
+MODEL_1 = "openai/gpt-oss-120b"
+MODEL_2 = "qwen/qwen3-32b"
+MODEL_3 = "openai/gpt-oss-20b"
+MODEL_4 = "qwen/qwen3.8-27b"
+MODEL_5 = "whisper-large-v3-turbo"
+
+# مدل فعال ربات
+ACTIVE_MODEL = MODEL_1
+
+# مدل مورد استفاده در درخواست‌های چت
+MODEL = MODEL_4
+
+# فهرست مدل‌ها
+AVAILABLE_MODELS = [
+    MODEL_1,
+    MODEL_2,
+    MODEL_3,
+    MODEL_4,
+    MODEL_5,
+]
+
+# مدل تولید تصویر
+IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-9b"
+
 MUSIC = Path(__file__).resolve().parent / "Music"
 
+
+# =========================
+# MODEL MANAGEMENT
+# =========================
+
+def get_model():
+    return MODEL
+
+
+def set_model(model):
+    global MODEL
+
+    if model not in AVAILABLE_MODELS:
+        raise ValueError("مدل انتخاب‌شده معتبر نیست.")
+
+    MODEL = model
+    return MODEL
+
+
+def list_models():
+    return AVAILABLE_MODELS.copy()
+
+
+# =========================
+# TEXT CLEANING
+# =========================
 
 def remove_links(text):
     """Remove URLs, Markdown links and source references."""
@@ -39,11 +92,22 @@ def remove_links(text):
     return value.strip()
 
 
+# =========================
+# API REQUEST
+# =========================
+
 def post(url, key, payload):
+    api_key = os.getenv(key)
+
+    if not api_key:
+        raise RuntimeError(
+            f"کلید {key} در تنظیمات هاست ثبت نشده است."
+        )
+
     response = requests.post(
         url,
         headers={
-            "Authorization": "Bearer " + os.environ[key]
+            "Authorization": "Bearer " + api_key
         },
         json=payload,
         timeout=(8, 90)
@@ -52,6 +116,10 @@ def post(url, key, payload):
     response.raise_for_status()
     return response
 
+
+# =========================
+# AI CHAT
+# =========================
 
 def chat(system, messages):
     response = post(
@@ -77,8 +145,15 @@ def chat(system, messages):
 
 
 def user(text):
-    return {"role": "user", "content": text}
+    return {
+        "role": "user",
+        "content": text
+    }
 
+
+# =========================
+# WEB SEARCH
+# =========================
 
 def web(query, detailed=False, news=False):
     payload = {
@@ -88,7 +163,10 @@ def web(query, detailed=False, news=False):
     }
 
     if news:
-        payload.update(topic="news", time_range="day")
+        payload.update(
+            topic="news",
+            time_range="day"
+        )
 
     data = post(
         "https://api.tavily.com/search",
@@ -106,6 +184,10 @@ def web(query, detailed=False, news=False):
         if urlparse(item["url"]).scheme in ("http", "https")
     ]
 
+
+# =========================
+# RESEARCH
+# =========================
 
 def research(
     query,
@@ -151,6 +233,10 @@ def research(
     return remove_links(answer)
 
 
+# =========================
+# WEB DETECTION
+# =========================
+
 def needs_web(query, history):
     if re.search(
         r"امروز|جدیدترین|قیمت|آخرین|اخبار|الان|به.روز|"
@@ -169,6 +255,10 @@ def needs_web(query, history):
 
     return verdict.strip().upper() != "STATIC"
 
+
+# =========================
+# IMAGE GENERATION
+# =========================
 
 def picture(prompt):
     """Generate an image using the official OpenAI Images API."""
@@ -229,6 +319,10 @@ def picture(prompt):
     return file
 
 
+# =========================
+# MUSIC NORMALIZATION
+# =========================
+
 def normalize(value):
     value = unicodedata.normalize(
         "NFKC",
@@ -237,6 +331,10 @@ def normalize(value):
 
     return " ".join(value.split())
 
+
+# =========================
+# MUSIC SEARCH
+# =========================
 
 def song(query):
     needle = normalize(query)
@@ -368,6 +466,10 @@ def song(query):
 
     return None
 
+
+# =========================
+# LANGUAGE DETECTION
+# =========================
 
 def source_language(text):
     """Optional language detection."""
