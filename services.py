@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 import requests
 
-MODEL = "openai/gpt-oss-120b"
+MODEL = "gpt-6.3-astra"
 IMAGE_MODEL = "gpt-image-2.6-flare"
 MUSIC = Path(__file__).resolve().parent / "Music"
 
