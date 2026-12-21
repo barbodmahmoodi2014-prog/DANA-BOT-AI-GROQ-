@@ -769,7 +769,7 @@ def dispatch(bot, msg):
     if not raw.strip():
         return
 
-        try:
+    try:
         lang, note = profile
         current = session(uid)
         history = current["history"]
