@@ -694,4 +694,119 @@ def dispatch(bot, msg):
             one_time_keyboard=True
         )
         keyboard.row("فارسی ✓", "English ✓")
-        sent = bot.send_message(uid, INTRO
+        sent = bot.send_message(uid, INTRO)
+        bot.send_message(
+            uid,
+            "لطفاً زبان موردنظر خود را انتخاب کنید:",
+            reply_markup=keyboard
+        )
+        return
+
+    if cmd == "start":
+        return menu(bot, uid)
+
+    if cmd == "language":
+        keyboard = types.ReplyKeyboardMarkup(
+            resize_keyboard=True,
+            one_time_keyboard=True
+        )
+        keyboard.row("فارسی ✓", "English ✓")
+        bot.send_message(
+            uid,
+            "زبان را انتخاب کنید:",
+            reply_markup=keyboard
+        )
+        return
+
+    if cmd in ("help",):
+        bot.send_message(
+            uid,
+            "به DANABOT AI خوش آمدید.\n"
+            "می‌توانید پیام متنی یا ویس ارسال کنید."
+        )
+        return
+
+    if cmd in ("clear", "reset"):
+        sessions.pop(uid, None)
+        bot.send_message(uid, "گفت‌وگو پاک شد.")
+        return
+
+    if cmd == "memory":
+        try:
+            lang, note = profile
+            bot.send_message(
+                uid,
+                note or "حافظه‌ای ثبت نشده است."
+            )
+        except Exception:
+            bot.send_message(uid, "حافظه در دسترس نیست.")
+        return
+
+    if cmd == "forget":
+        try:
+            state.set_note(uid, "")
+            bot.send_message(uid, "حافظه پاک شد.")
+        except Exception:
+            bot.send_message(uid, "پاک‌کردن حافظه انجام نشد.")
+        return
+
+    if cmd in ("web", "research"):
+        if not rest:
+            bot.send_message(uid, "موضوع جست‌وجو را بنویس.")
+            return
+
+        try:
+            answer = services.research(rest)
+            bot.send_message(uid, str(answer))
+        except Exception as e:
+            bot.send_message(uid, f"خطا در جست‌وجو: {e}")
+        return
+
+    if not raw.strip():
+        return
+
+    try:
+        answer = services.chat(
+            raw,
+            history=sessions.get(uid, [])
+        )
+
+        sessions.setdefault(uid, []).append({
+            "role": "user",
+            "content": raw
+        })
+        sessions[uid].append({
+            "role": "assistant",
+            "content": str(answer)
+        })
+
+        bot.send_message(uid, str(answer))
+
+    except Exception:
+        bot.send_message(
+            uid,
+            "در پردازش پیام مشکلی پیش آمد. دوباره تلاش کن."
+        )
+
+
+def main():
+    bot = telebot.TeleBot(BOT_TOKEN)
+
+    @bot.message_handler(content_types=["voice", "audio"])
+    def voice_handler(message):
+        handle_voice(bot, message)
+
+    @bot.message_handler(content_types=["text"])
+    def text_handler(message):
+        dispatch(bot, message)
+
+    print("DANABOT AI is running...")
+    bot.infinity_polling(
+        skip_pending=True,
+        timeout=30,
+        long_polling_timeout=30
+    )
+
+
+if __name__ == "__main__":
+    main()
