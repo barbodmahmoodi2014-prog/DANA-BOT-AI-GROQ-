@@ -4,8 +4,10 @@ import re
 import json
 import time
 import logging
+import threading
 from io import BytesIO
 from collections import OrderedDict
+from datetime import datetime
 
 import requests
 import telebot
@@ -15,9 +17,9 @@ import services
 import state
 
 
-# =========================
-# CONFIG
-# =========================
+# =========================================================
+# CONFIGURATION
+# =========================================================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
@@ -33,49 +35,28 @@ LOG = logging.getLogger("DANABOT")
 telebot.logger.disabled = True
 
 sessions = OrderedDict()
+SESSION_TIMEOUT = 1800
+MAX_SESSIONS = 1000
+MAX_HISTORY_MESSAGES = 8
+
+DIGIT_MAP = str.maketrans(
+    "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
+    "01234567890123456789"
+)
 
 
-# =========================
-# MENU
-# =========================
-
-MODES = {
-    "🎲 بازی و سرگرمی": "game",
-    "🎲 Games": "game",
-    "📝 کارهای روزمره": "tasks",
-    "📝 Daily tasks": "tasks",
-    "💡 ایده‌پردازی": "idea",
-    "💡 Ideas": "idea",
-    "🌍 اطلاعات عمومی": "info",
-    "🌍 Knowledge": "info",
-    "💬 گفت‌وگوی آزاد": "ai",
-    "💬 AI chat": "ai",
-    "🌐 ترجمه": "translate",
-    "🌐 Translate": "translate",
-    "🎵 موسیقی": "music",
-    "🎵 Music": "music",
-    "🎨 تولید تصویر": "image",
-    "🎨 Create image": "image",
-}
-
-MODE_INSTRUCTIONS = {
-    "game": "Host an interactive game, quiz or riddle. Ask one question at a time.",
-    "tasks": "Help with writing, editing, summaries and planning.",
-    "idea": "Brainstorm practical and creative ideas.",
-    "info": "Explain facts clearly and accurately.",
-    "ai": "Be a concise and practical assistant.",
-    "translate": "Translate faithfully. Return only the translation.",
-}
-
+# =========================================================
+# MENU AND MODES
+# =========================================================
 
 INTRO = (
     "دانابات | DANABOT AI\n\n"
-    "برای شروع، زبان موردنظر خود را انتخاب کن.\n\n"
-    "با انتخاب زبان، ذخیره شناسه عددی، زبان و میزان مصرف "
-    "در ربات انجام می‌شود. اطلاعات حساس ارسال نکن."
+    "برای شروع، زبان موردنظر خود را انتخاب کن.\n"
+    "با انتخاب زبان، شناسه عددی و زبان حساب ذخیره می‌شود.\n"
+    "اطلاعات حساس ارسال نکن."
 )
 
-HELP = """
+HELP_FA = """
 راهنمای DANABOT AI
 
 /start شروع ربات
@@ -84,31 +65,129 @@ HELP = """
 /help راهنما
 /about درباره ربات
 
-/ask گفت‌وگوی هوش مصنوعی
-/web جست‌وجوی اینترنتی
-/research تحقیق
-/image تولید تصویر
-/music جست‌وجوی موسیقی
+/ask متن گفت‌وگو
+/web موضوع جست‌وجو
+/research موضوع تحقیق
+/image توضیح تصویر
+/music نام آهنگ یا خواننده
 
 /remember متن ذخیره‌شده
 /memory نمایش حافظه
 /forget پاک‌کردن حافظه
-/erase حذف حساب
+/erase حذف اطلاعات حساب
 
 /remind 18:30 انجام تکالیف
 /reminders نمایش یادآوری‌ها
 /cancelreminder 1 لغو یادآوری
+/cancelreminder all لغو همه یادآوری‌ها
 
-/clear پاک‌کردن گفت‌وگو
+/clear پاک‌کردن تاریخچه گفت‌وگو
 
 برای گفت‌وگوی صوتی، ویس ارسال کن.
 سقف مصرف کاربران عادی: ۵۰ درخواست روزانه.
 """
 
+HELP_EN = """
+DANABOT AI Help
 
-# =========================
-# GENERAL FUNCTIONS
-# =========================
+/start Start
+/menu Main menu
+/language Change language
+/help Help
+/about About
+
+/ask Ask AI
+/web Search the web
+/research Research
+/image Generate an image
+/music Search music
+
+/remember Save information
+/memory Show saved information
+/forget Delete saved information
+/erase Delete account data
+
+/remind 18:30 Do homework
+/reminders Show reminders
+/cancelreminder 1 Cancel a reminder
+/cancelreminder all Cancel all reminders
+
+/clear Clear conversation history
+
+Send a voice message to talk with DANABOT AI.
+Daily limit: 50 requests.
+"""
+
+MODES = {
+    "game": {
+        "fa": "🎲 بازی و سرگرمی",
+        "en": "🎲 Games",
+        "instruction": (
+            "Host an interactive game, quiz or riddle. "
+            "Ask one question at a time."
+        ),
+        "description_fa": "حالت بازی فعال شد. یک بازی یا معما شروع کن.",
+        "description_en": "Game mode activated. Start a game or ask for a riddle."
+    },
+    "tasks": {
+        "fa": "📝 کارهای روزمره",
+        "en": "📝 Daily tasks",
+        "instruction": "Help with writing, editing, summaries and planning.",
+        "description_fa": "حالت کارهای روزمره فعال شد. چه کاری انجام دهیم؟",
+        "description_en": "Daily tasks mode activated. What do you need?"
+    },
+    "idea": {
+        "fa": "💡 ایده‌پردازی",
+        "en": "💡 Ideas",
+        "instruction": "Brainstorm practical and creative ideas.",
+        "description_fa": "حالت ایده‌پردازی فعال شد. موضوع ایده را بگو.",
+        "description_en": "Idea mode activated. Tell me your topic."
+    },
+    "info": {
+        "fa": "🌍 اطلاعات عمومی",
+        "en": "🌍 Knowledge",
+        "instruction": "Explain facts clearly, accurately and simply.",
+        "description_fa": "حالت اطلاعات عمومی فعال شد. سؤالت را بپرس.",
+        "description_en": "Knowledge mode activated. Ask your question."
+    },
+    "ai": {
+        "fa": "💬 گفت‌وگوی آزاد",
+        "en": "💬 AI chat",
+        "instruction": "Be a concise and practical assistant.",
+        "description_fa": "گفت‌وگوی آزاد فعال شد.",
+        "description_en": "AI chat mode activated."
+    },
+    "translate": {
+        "fa": "🌐 ترجمه",
+        "en": "🌐 Translate",
+        "instruction": "Translate faithfully. Return only the translation.",
+        "description_fa": "حالت ترجمه فعال شد. متن را ارسال کن.",
+        "description_en": "Translation mode activated. Send your text."
+    },
+    "music": {
+        "fa": "🎵 موسیقی",
+        "en": "🎵 Music",
+        "instruction": "Help the user with music-related questions.",
+        "description_fa": "برای جست‌وجوی آهنگ از /music استفاده کن.",
+        "description_en": "Use /music to search for music."
+    },
+    "image": {
+        "fa": "🎨 تولید تصویر",
+        "en": "🎨 Create image",
+        "instruction": "Help the user create detailed image prompts.",
+        "description_fa": "برای ساخت تصویر از /image استفاده کن.",
+        "description_en": "Use /image to generate an image."
+    }
+}
+
+
+# =========================================================
+# GENERAL HELPERS
+# =========================================================
+
+def normalize_digits(value):
+    return str(value or "").translate(DIGIT_MAP)
+
 
 def clean_text(value):
     value = str(value or "")
@@ -133,6 +212,7 @@ def clean_text(value):
             ("منابع:", "منبع:", "sources:", "source:")
         ):
             continue
+
         lines.append(line)
 
     value = "\n".join(lines)
@@ -144,31 +224,105 @@ def clean_text(value):
 
 def track(uid, message):
     if message and getattr(message, "message_id", None):
-        state.track_message(uid, message.message_id)
+        try:
+            state.track_message(uid, message.message_id)
+        except Exception:
+            LOG.exception("Message tracking failed")
 
 
-def send(bot, uid, text):
-    text = clean_text(text)
+def send(bot, uid, message_text, reply_markup=None):
+    message_text = clean_text(message_text)
 
-    if not text:
-        text = "پاسخی برای نمایش وجود ندارد."
+    if not message_text:
+        message_text = "پاسخی برای نمایش وجود ندارد."
 
-    for start in range(0, len(text), 3500):
-        message = bot.send_message(
+    sent_messages = []
+
+    for start in range(0, len(message_text), 3500):
+        part = message_text[start:start + 3500]
+
+        sent = bot.send_message(
             uid,
-            text[start:start + 3500],
+            part,
+            reply_markup=reply_markup if start == 0 else None,
             disable_web_page_preview=True
         )
-        track(uid, message)
+
+        track(uid, sent)
+        sent_messages.append(sent)
+
+    return sent_messages[-1] if sent_messages else None
 
 
-def send_file(bot, uid, file, caption=""):
-    message = bot.send_document(
+def get_profile(uid):
+    return state.profile(uid)
+
+
+def get_language(uid):
+    profile = get_profile(uid)
+
+    if not profile:
+        return None
+
+    return profile[0]
+
+
+def get_session(uid):
+    now = time.monotonic()
+
+    expired = []
+
+    for user_id, item in sessions.items():
+        if now - item["time"] > SESSION_TIMEOUT:
+            expired.append(user_id)
+
+    for user_id in expired:
+        sessions.pop(user_id, None)
+
+    item = sessions.pop(
         uid,
-        file,
-        caption=caption
+        {
+            "mode": "ai",
+            "history": []
+        }
     )
-    track(uid, message)
+
+    item["time"] = now
+    sessions[uid] = item
+
+    while len(sessions) > MAX_SESSIONS:
+        sessions.popitem(last=False)
+
+    return item
+
+
+def reset_session(uid):
+    sessions.pop(uid, None)
+
+
+def reserve(uid):
+    return state.reserve(uid, state.today())
+
+
+def daily_limit_message(lang):
+    if lang == "en":
+        return "Your daily limit of 50 requests has been reached."
+
+    return (
+        "سهمیه روزانه ۵۰ درخواست تمام شده است. "
+        "بعد از نیمه‌شب به وقت تهران دوباره تلاش کن."
+    )
+
+
+def language_keyboard():
+    keyboard = types.ReplyKeyboardMarkup(
+        resize_keyboard=True,
+        one_time_keyboard=True
+    )
+
+    keyboard.row("فارسی ✓", "English ✓")
+
+    return keyboard
 
 
 def menu(bot, uid, lang):
@@ -178,60 +332,57 @@ def menu(bot, uid, lang):
 
     if lang == "en":
         labels = [
-            "🎲 Games", "📝 Daily tasks",
-            "💡 Ideas", "🌍 Knowledge",
-            "💬 AI chat", "🌐 Translate",
-            "🎵 Music", "🎨 Create image"
+            MODES["game"]["en"],
+            MODES["tasks"]["en"],
+            MODES["idea"]["en"],
+            MODES["info"]["en"],
+            MODES["ai"]["en"],
+            MODES["translate"]["en"],
+            MODES["music"]["en"],
+            MODES["image"]["en"]
         ]
+
         title = "Choose a section."
+
     else:
         labels = [
-            "🎲 بازی و سرگرمی", "📝 کارهای روزمره",
-            "💡 ایده‌پردازی", "🌍 اطلاعات عمومی",
-            "💬 گفت‌وگوی آزاد", "🌐 ترجمه",
-            "🎵 موسیقی", "🎨 تولید تصویر"
+            MODES["game"]["fa"],
+            MODES["tasks"]["fa"],
+            MODES["idea"]["fa"],
+            MODES["info"]["fa"],
+            MODES["ai"]["fa"],
+            MODES["translate"]["fa"],
+            MODES["music"]["fa"],
+            MODES["image"]["fa"]
         ]
+
         title = "یک بخش را انتخاب کن."
 
-    for i in range(0, len(labels), 2):
-        keyboard.row(*labels[i:i + 2])
+    for index in range(0, len(labels), 2):
+        keyboard.row(*labels[index:index + 2])
 
-    message = bot.send_message(
+    sent = bot.send_message(
         uid,
         title,
         reply_markup=keyboard
     )
-    track(uid, message)
+
+    track(uid, sent)
 
 
-def get_session(uid):
-    now = time.monotonic()
+def get_selected_mode(raw):
+    for mode_name, data in MODES.items():
+        if raw in (data["fa"], data["en"]):
+            return mode_name
 
-    while sessions:
-        first = next(iter(sessions.values()))
-        if first["time"] >= now - 1800:
-            break
-        sessions.popitem(last=False)
-
-    item = sessions.pop(
-        uid,
-        {"mode": "ai", "history": []}
-    )
-
-    item["time"] = now
-    sessions[uid] = item
-
-    if len(sessions) > 1000:
-        sessions.popitem(last=False)
-
-    return item
+    return None
 
 
-def get_profile(uid):
-    return state.profile(uid)
+# =========================================================
+# MEMORY
+# =========================================================
 
-
-def set_note(uid, note):
+def save_memory(uid, note):
     with state.db() as conn:
         conn.execute(
             "UPDATE profiles SET note=? WHERE uid=?",
@@ -239,7 +390,20 @@ def set_note(uid, note):
         )
 
 
-def delete_profile(uid):
+def read_memory(uid):
+    profile = get_profile(uid)
+
+    if not profile:
+        return ""
+
+    return profile[1] or ""
+
+
+def forget_memory(uid):
+    save_memory(uid, "")
+
+
+def erase_account(uid):
     with state.db() as conn:
         conn.execute("DELETE FROM profiles WHERE uid=?", (uid,))
         conn.execute("DELETE FROM usage WHERE uid=?", (uid,))
@@ -247,30 +411,18 @@ def delete_profile(uid):
             "DELETE FROM tracked_messages WHERE uid=?",
             (uid,)
         )
-        conn.execute("DELETE FROM reminders WHERE uid=?", (uid,))
+
+        conn.execute(
+            "DELETE FROM reminders WHERE uid=?",
+            (uid,)
+        )
+
+    reset_session(uid)
 
 
-def reserve(uid):
-    return state.reserve(uid, state.today())
-
-
-def language_index(lang):
-    return 1 if lang == "en" else 0
-
-
-# =========================
+# =========================================================
 # REMINDERS
-# =========================
-
-DIGIT_MAP = str.maketrans(
-    "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
-    "01234567890123456789"
-)
-
-
-def normalize_digits(value):
-    return str(value or "").translate(DIGIT_MAP)
-
+# =========================================================
 
 def init_reminders():
     with state.db() as conn:
@@ -290,7 +442,7 @@ def add_reminder(bot, uid, lang, argument):
     argument = normalize_digits(argument).strip()
 
     match = re.match(
-        r"^(\d{1,2}:\d{2})\s+(.+)$",
+        r"^(\d{1,2}):(\d{2})\s+(.+)$",
         argument
     )
 
@@ -301,37 +453,45 @@ def add_reminder(bot, uid, lang, argument):
             "نمونه صحیح:\n/remind 18:30 انجام تکالیف"
         )
 
-    hour, minute = map(int, match.group(1).split(":"))
+    hour = int(match.group(1))
+    minute = int(match.group(2))
+    reminder_text = match.group(3).strip()
 
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
         return send(bot, uid, "ساعت واردشده معتبر نیست.")
 
-    remind_time = f"{hour:02d}:{minute:02d}"
-    message = match.group(2).strip()
-
-    if len(message) > 500:
+    if len(reminder_text) > 500:
         return send(bot, uid, "متن یادآوری بیش از حد طولانی است.")
+
+    remind_time = f"{hour:02d}:{minute:02d}"
 
     with state.db() as conn:
         cursor = conn.execute(
-            "INSERT INTO reminders(uid, remind_time, message) "
-            "VALUES(?,?,?)",
-            (uid, remind_time, message)
+            """
+            INSERT INTO reminders(uid, remind_time, message)
+            VALUES(?,?,?)
+            """,
+            (uid, remind_time, reminder_text)
         )
+
         reminder_id = cursor.lastrowid
 
-    send(
+    return send(
         bot,
         uid,
         f"یادآوری ثبت شد.\nشماره: {reminder_id}\nساعت: {remind_time}"
     )
 
 
-def show_reminders(bot, uid):
+def show_reminders(bot, uid, lang):
     with state.db() as conn:
         rows = conn.execute(
-            "SELECT id, remind_time, message FROM reminders "
-            "WHERE uid=? AND enabled=1 ORDER BY remind_time",
+            """
+            SELECT id, remind_time, message
+            FROM reminders
+            WHERE uid=? AND enabled=1
+            ORDER BY remind_time
+            """,
             (uid,)
         ).fetchall()
 
@@ -343,70 +503,93 @@ def show_reminders(bot, uid):
         for row in rows
     ]
 
-    send(bot, uid, "یادآوری‌های فعال:\n" + "\n".join(lines))
+    return send(
+        bot,
+        uid,
+        "یادآوری‌های فعال:\n" + "\n".join(lines)
+    )
 
 
 def cancel_reminder(bot, uid, argument):
     argument = normalize_digits(argument).strip()
 
     with state.db() as conn:
-        if argument in ("همه", "all"):
+        if argument.lower() in ("all", "همه"):
             cursor = conn.execute(
-                "UPDATE reminders SET enabled=0 "
-                "WHERE uid=? AND enabled=1",
+                """
+                UPDATE reminders
+                SET enabled=0
+                WHERE uid=? AND enabled=1
+                """,
                 (uid,)
             )
+
         elif argument.isdigit():
             cursor = conn.execute(
-                "UPDATE reminders SET enabled=0 "
-                "WHERE uid=? AND id=? AND enabled=1",
+                """
+                UPDATE reminders
+                SET enabled=0
+                WHERE uid=? AND id=? AND enabled=1
+                """,
                 (uid, int(argument))
             )
+
         else:
             return send(
                 bot,
                 uid,
-                "شماره یادآوری را وارد کن."
+                "شماره یادآوری را وارد کن یا بنویس all."
             )
 
     if cursor.rowcount:
-        send(bot, uid, "یادآوری لغو شد.")
-    else:
-        send(bot, uid, "یادآوری فعالی پیدا نشد.")
+        return send(bot, uid, "یادآوری لغو شد.")
+
+    return send(bot, uid, "یادآوری فعالی پیدا نشد.")
 
 
 def reminder_worker(bot):
     while True:
         try:
-            now = state.datetime.now(state.ZONE)
+            now = datetime.now(state.ZONE)
+
             today = now.date().isoformat()
             current_time = now.strftime("%H:%M")
 
             with state.db() as conn:
                 rows = conn.execute(
-                    "SELECT id, uid, message FROM reminders "
-                    "WHERE enabled=1 AND remind_time<=? "
-                    "AND last_sent<>?",
+                    """
+                    SELECT id, uid, message
+                    FROM reminders
+                    WHERE enabled=1
+                    AND remind_time<=?
+                    AND last_sent<>?
+                    """,
                     (current_time, today)
                 ).fetchall()
 
-            for reminder_id, uid, message in rows:
+            for reminder_id, uid, reminder_text in rows:
                 try:
                     send(
                         bot,
                         uid,
-                        "⏰ یادآوری روزانه:\n" + message
+                        "⏰ یادآوری:\n" + reminder_text
                     )
 
                     with state.db() as conn:
                         conn.execute(
-                            "UPDATE reminders SET last_sent=? "
-                            "WHERE id=?",
+                            """
+                            UPDATE reminders
+                            SET last_sent=?
+                            WHERE id=?
+                            """,
                             (today, reminder_id)
                         )
 
                 except Exception:
-                    LOG.exception("Reminder delivery failed")
+                    LOG.exception(
+                        "Reminder delivery failed: id=%s",
+                        reminder_id
+                    )
 
         except Exception:
             LOG.exception("Reminder worker failed")
@@ -414,14 +597,14 @@ def reminder_worker(bot):
         time.sleep(15)
 
 
-# =========================
+# =========================================================
 # OPENAI VOICE
-# =========================
+# =========================================================
 
 def transcribe_voice(audio_bytes, filename, mime):
-    key = os.getenv("OPENAI_API_KEY")
+    api_key = os.getenv("OPENAI_API_KEY")
 
-    if not key:
+    if not api_key:
         raise RuntimeError(
             "OPENAI_API_KEY در تنظیمات هاست ثبت نشده است."
         )
@@ -429,7 +612,7 @@ def transcribe_voice(audio_bytes, filename, mime):
     response = requests.post(
         "https://api.openai.com/v1/audio/transcriptions",
         headers={
-            "Authorization": f"Bearer {key}"
+            "Authorization": f"Bearer {api_key}"
         },
         files={
             "file": (filename, audio_bytes, mime)
@@ -447,9 +630,9 @@ def transcribe_voice(audio_bytes, filename, mime):
 
 
 def create_speech(text, lang):
-    key = os.getenv("OPENAI_API_KEY")
+    api_key = os.getenv("OPENAI_API_KEY")
 
-    if not key:
+    if not api_key:
         raise RuntimeError(
             "OPENAI_API_KEY در تنظیمات هاست ثبت نشده است."
         )
@@ -463,7 +646,7 @@ def create_speech(text, lang):
     response = requests.post(
         "https://api.openai.com/v1/audio/speech",
         headers={
-            "Authorization": f"Bearer {key}",
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json"
         },
         json={
@@ -498,18 +681,13 @@ def handle_voice(bot, msg):
         return send(
             bot,
             uid,
-            INTRO + "\n\nابتدا /start را بزن."
+            "ابتدا /start را بزن و زبان را انتخاب کن."
         )
 
     lang, note = profile
-    lang_index = language_index(lang)
 
     if not reserve(uid):
-        return send(
-            bot,
-            uid,
-            "سهمیه روزانه ۵۰ درخواست تمام شده است."
-        )
+        return send(bot, uid, daily_limit_message(lang))
 
     media = msg.voice or msg.audio
 
@@ -522,6 +700,8 @@ def handle_voice(bot, msg):
             uid,
             "حجم فایل صوتی باید کمتر از ۲۵ مگابایت باشد."
         )
+
+    status = None
 
     try:
         status = bot.send_message(
@@ -536,12 +716,12 @@ def handle_voice(bot, msg):
         if not audio_bytes:
             raise RuntimeError("فایل صوتی دریافت نشد.")
 
-        filename = "voice.ogg" if msg.voice else "audio.mp3"
-        mime = (
-            "audio/ogg"
-            if msg.voice
-            else (media.mime_type or "audio/mpeg")
-        )
+        if msg.voice:
+            filename = "voice.ogg"
+            mime = "audio/ogg"
+        else:
+            filename = "audio.mp3"
+            mime = media.mime_type or "audio/mpeg"
 
         transcript = transcribe_voice(
             audio_bytes,
@@ -583,7 +763,8 @@ def handle_voice(bot, msg):
             services.user(transcript),
             {"role": "assistant", "content": answer}
         ])
-        del history[:-8]
+
+        del history[:-MAX_HISTORY_MESSAGES]
 
         send(
             bot,
@@ -604,14 +785,17 @@ def handle_voice(bot, msg):
             caption="🔊 پاسخ صوتی دانابات",
             timeout=180
         )
+
         track(uid, sent)
 
     except Exception:
         LOG.exception("Voice processing failed")
+
         send(
             bot,
             uid,
-            "در پردازش ویس مشکلی پیش آمد. تنظیمات کلیدها و گزارش هاست را بررسی کن."
+            "در پردازش ویس مشکلی پیش آمد. "
+            "کلیدهای OpenAI و Groq و گزارش خطای هاست را بررسی کن."
         )
 
 
@@ -624,27 +808,30 @@ def handle_image(bot, uid, prompt):
         return send(
             bot,
             uid,
-            "توضیح تصویر را بعد از دستور بنویس:\n/image یک ماشین اسپرت"
+            "توضیح تصویر را بنویس:\n/image یک ماشین اسپرت"
         )
 
     try:
         send(bot, uid, "🎨 در حال ساخت تصویر...")
 
-        image = services.picture(prompt)
+        image_file = services.picture(prompt)
 
         sent = bot.send_photo(
             uid,
-            image,
+            image_file,
             caption="ساخته‌شده با DANABOT AI"
         )
+
         track(uid, sent)
 
     except Exception:
         LOG.exception("Image generation failed")
+
         send(
             bot,
             uid,
-            "تولید تصویر انجام نشد. کلید OpenAI و تنظیمات مدل تصویر را بررسی کن."
+            "تولید تصویر انجام نشد. "
+            "کلید OpenAI و تنظیمات API را بررسی کنید."
         )
 
 
@@ -654,36 +841,29 @@ def handle_image(bot, uid, prompt):
 
 def handle_music(bot, uid, query):
     if not query:
-        return send(
-            bot,
-            uid,
-            "نام آهنگ یا خواننده را بنویس."
-        )
+        return send(bot, uid, "نام آهنگ یا خواننده را بنویس.")
 
     try:
         result = services.song(query)
 
         if not result:
-            return send(
-                bot,
-                uid,
-                "آهنگ موردنظر پیدا نشد."
-            )
+            return send(bot, uid, "آهنگ موردنظر پیدا نشد.")
 
-        title, artist, credit, audio = result
+        title, artist, credit, audio_file = result
 
         sent = bot.send_audio(
             uid,
-            audio,
+            audio_file,
             title=title,
             performer=artist,
             caption=credit or "🎵 موسیقی",
             timeout=180
         )
+
         track(uid, sent)
 
     except Exception:
-        LOG.exception("Music search failed")
+        LOG.exception("Music generation failed")
         send(bot, uid, "دریافت موسیقی با خطا مواجه شد.")
 
 
@@ -741,30 +921,31 @@ def chat_answer(uid, text, lang, note):
 
 def handle_research(bot, uid, query, lang, note):
     if not query:
-        return send(
-            bot,
-            uid,
-            "موضوع جست‌وجو را بنویس."
-        )
+        return send(bot, uid, "موضوع جست‌وجو را بنویس.")
 
     try:
         send(bot, uid, "🔎 در حال جست‌وجو...")
+
+        current = get_session(uid)
 
         answer = services.research(
             query,
             lang,
             detailed=True,
-            note=note
+            note=note,
+            history=current["history"]
         )
 
         send(bot, uid, answer)
 
     except Exception:
         LOG.exception("Research failed")
+
         send(
             bot,
             uid,
-            "جست‌وجوی اینترنتی انجام نشد. کلید TAVILY_API_KEY را بررسی کن."
+            "جست‌وجوی اینترنتی انجام نشد. "
+            "کلید TAVILY_API_KEY را بررسی کنید."
         )
 
 
@@ -792,7 +973,7 @@ def dispatch(bot, msg):
 
     profile = get_profile(uid)
 
-    # LANGUAGE BUTTONS
+    # LANGUAGE SELECTION
     if raw in ("فارسی ✓", "English ✓"):
         lang = "fa" if raw == "فارسی ✓" else "en"
 
@@ -801,8 +982,8 @@ def dispatch(bot, msg):
 
         return menu(bot, uid, lang)
 
-    # START / FIRST ENTRY
-    if cmd == "start" or not profile:
+    # START
+    if cmd == "start":
         if profile:
             return menu(bot, uid, profile[0])
 
@@ -820,9 +1001,16 @@ def dispatch(bot, msg):
         track(uid, sent)
         return
 
+    if not profile:
+        return send(
+            bot,
+            uid,
+            "برای شروع ابتدا دستور /start را بزن."
+        )
+
     lang, note = profile
 
-    # MAIN MENU
+    # MENU
     if cmd == "menu":
         return menu(bot, uid, lang)
 
@@ -856,12 +1044,12 @@ def dispatch(bot, msg):
             "هوش مصنوعی، فراتر از یک گفت‌وگو."
         )
 
-    # RESET CHAT
+    # CLEAR CHAT
     if cmd in ("clear", "reset"):
         sessions.pop(uid, None)
         return send(bot, uid, "گفت‌وگو پاک شد.")
 
-        # SAVE MEMORY
+    # SAVE MEMORY
     if cmd == "remember":
         if not rest:
             return send(
@@ -877,12 +1065,7 @@ def dispatch(bot, msg):
                 "یادداشت باید حداکثر ۳۰۰ نویسه باشد."
             )
 
-        with state.db() as conn:
-            conn.execute(
-                "UPDATE profiles SET note=? WHERE uid=?",
-                (rest, uid)
-            )
-
+        set_note(uid, rest)
         return send(bot, uid, "یادداشت ذخیره شد.")
 
     # SHOW MEMORY
@@ -895,34 +1078,12 @@ def dispatch(bot, msg):
 
     # FORGET MEMORY
     if cmd == "forget":
-        with state.db() as conn:
-            conn.execute(
-                "UPDATE profiles SET note='' WHERE uid=?",
-                (uid,)
-            )
-
+        set_note(uid, "")
         return send(bot, uid, "حافظه پاک شد.")
 
-    # DELETE PROFILE
+    # DELETE ACCOUNT
     if cmd == "erase":
-        with state.db() as conn:
-            conn.execute(
-                "DELETE FROM profiles WHERE uid=?",
-                (uid,)
-            )
-            conn.execute(
-                "DELETE FROM usage WHERE uid=?",
-                (uid,)
-            )
-            conn.execute(
-                "DELETE FROM tracked_messages WHERE uid=?",
-                (uid,)
-            )
-            conn.execute(
-                "DELETE FROM reminders WHERE uid=?",
-                (uid,)
-            )
-
+        delete_profile(uid)
         sessions.pop(uid, None)
 
         return send(
@@ -931,216 +1092,86 @@ def dispatch(bot, msg):
             "اطلاعات حساب حذف شد. برای شروع دوباره /start را بزن."
         )
 
-    # ABOUT
-    if cmd == "about":
-        return send(
-            bot,
-            uid,
-            "DANABOT AI\n"
-            "سازنده: باربد محمودی\n"
-            "هوش مصنوعی، فراتر از یک گفت‌وگو."
-        )
-
-    # HELP
-    if cmd == "help":
-        return send(bot, uid, HELP[1 if lang == "en" else 0])
-
-    # MAIN MENU
-    if cmd == "menu":
-        return menu(bot, uid, int(lang == "en"))
-
-    # RESET CHAT
-    if cmd in ("clear", "reset"):
-        sessions.pop(uid, None)
-        return send(bot, uid, "گفت‌وگو پاک شد.")
-
-    # CLEAR ALL MESSAGES
-    if cmd == "clearall":
-        return clear_all(bot, uid, lang)
-
     # REMINDERS
     if cmd == "remind":
-        parsed = parse_reminder_request(rest)
-
-        if parsed:
-            remind_time, reminder_text = parsed
-        else:
-            parts = rest.split(maxsplit=1)
-
-            if len(parts) != 2:
-                return send(
-                    bot,
-                    uid,
-                    "نمونه:\n/remind 18:30 انجام تکالیف"
-                )
-
-            remind_time, reminder_text = parts
-
-        return add_reminder(
-            bot,
-            uid,
-            lang,
-            remind_time,
-            reminder_text
-        )
+        return add_reminder(bot, uid, lang, rest)
 
     if cmd == "reminders":
-        return show_reminders(bot, uid, lang)
+        return show_reminders(bot, uid)
 
     if cmd == "cancelreminder":
-        return cancel_reminder(bot, uid, lang, rest)
+        return cancel_reminder(bot, uid, rest)
 
-    # IMAGE GENERATION
+    # IMAGE
     if cmd in ("image", "draw"):
-        if not rest:
-            return send(bot, uid, "توضیح تصویر را بنویس.")
-
-        if not state.reserve(uid, state.today()):
-            return send(bot, uid, "سهمیه روزانه ۵۰ درخواست تمام شده است.")
-
-        try:
-            image_file = services.picture(rest)
-            sent = bot.send_photo(
+        if not reserve(uid):
+            return send(
+                bot,
                 uid,
-                image_file,
-                caption="تصویر ساخته شد."
+                "سهمیه روزانه ۵۰ درخواست تمام شده است."
             )
-            track_sent(uid, sent)
-        except Exception:
-            LOG.exception("Image generation failed")
-            send(bot, uid, "در تولید تصویر مشکلی پیش آمد.")
 
-        return
+        return handle_image(bot, uid, rest)
 
     # MUSIC
     if cmd in ("music", "musicsearch"):
-        if not rest:
-            return send(bot, uid, "نام آهنگ یا خواننده را بنویس.")
-
-        if not state.reserve(uid, state.today()):
-            return send(bot, uid, "سهمیه روزانه ۵۰ درخواست تمام شده است.")
-
-        try:
-            result = services.song(rest)
-
-            if not result:
-                return send(bot, uid, "آهنگ مناسبی پیدا نشد.")
-
-            title, artist, credit, audio_file = result
-
-            sent = bot.send_audio(
+        if not reserve(uid):
+            return send(
+                bot,
                 uid,
-                audio_file,
-                title=title,
-                performer=artist,
-                caption=credit or "موسیقی"
+                "سهمیه روزانه ۵۰ درخواست تمام شده است."
             )
-            track_sent(uid, sent)
 
-        except Exception:
-            LOG.exception("Music search failed")
-            send(bot, uid, "در دریافت موسیقی مشکلی پیش آمد.")
+        return handle_music(bot, uid, rest)
 
-        return
-
-    # WEB SEARCH / RESEARCH
+    # WEB / RESEARCH
     if cmd in ("web", "research"):
-        if not rest:
-            return send(bot, uid, "موضوع جست‌وجو را بنویس.")
-
-        if not state.reserve(uid, state.today()):
-            return send(bot, uid, "سهمیه روزانه ۵۰ درخواست تمام شده است.")
-
-        try:
-            answer = services.research(
-                rest,
-                lang,
-                detailed=(cmd == "research"),
-                note=note,
-                history=session(uid)["history"]
+        if not reserve(uid):
+            return send(
+                bot,
+                uid,
+                "سهمیه روزانه ۵۰ درخواست تمام شده است."
             )
 
-            return send(bot, uid, answer)
-
-        except Exception:
-            LOG.exception("Research failed")
-            return send(bot, uid, "در جست‌وجوی اینترنتی مشکلی پیش آمد.")
+        return handle_research(
+            bot,
+            uid,
+            rest,
+            lang,
+            note
+        )
 
     # MODE SELECTION
-    selected_mode = None
-
-    for key, values in MODES.items():
-        if raw in values[:2]:
-            selected_mode = key
-            break
-
-    if selected_mode:
-        current = session(uid)
-        current["mode"] = selected_mode
+    if raw in MODES:
+        current = get_session(uid)
+        current["mode"] = MODES[raw]
         current["history"] = []
 
-        message = MODES[selected_mode][2 if lang == "fa" else 3]
-        return send(bot, uid, message)
-
-    # DAILY LIMIT
-    if not state.reserve(uid, state.today()):
         return send(
             bot,
             uid,
-            "سهمیه روزانه ۵۰ درخواست تمام شده است. بعد از نیمه‌شب تهران دوباره تلاش کن."
+            "حالت گفت‌وگو تغییر کرد. پیام خود را ارسال کن."
+        )
+
+    # DAILY LIMIT
+    if not reserve(uid):
+        return send(
+            bot,
+            uid,
+            "سهمیه روزانه ۵۰ درخواست تمام شده است. "
+            "بعد از نیمه‌شب تهران دوباره تلاش کن."
         )
 
     # AI CHAT
     try:
-        current = session(uid)
-        history = current["history"]
-        mode = current["mode"]
-
-        saved_name = state.user_name(uid)
-
-        mode_instruction = MODES.get(
-            mode,
-            MODES["ai"]
-        )[4]
-
-        system = (
-            f"You are DANABOT AI. Reply in {lang}. "
-            "Be accurate, useful and concise. "
-            "Never include URLs or source lists. "
-            "Use saved information only when relevant. "
-            + mode_instruction
-            + "\nSaved user name: "
-            + json.dumps(saved_name, ensure_ascii=False)
-            + "\nSaved user information: "
-            + json.dumps(note, ensure_ascii=False)
+        answer = chat_answer(
+            uid,
+            raw,
+            lang,
+            note
         )
 
-        if asks_name(raw) and saved_name:
-            answer = saved_name
-        else:
-            detected_name = extract_name(raw)
-
-            if detected_name:
-                state.set_user_name(uid, detected_name)
-
-            answer = services.chat(
-                system,
-                [*history, services.user(raw)]
-            )
-
-        answer = remove_links(answer)
-
-        if not answer:
-            raise RuntimeError("مدل پاسخ خالی برگرداند.")
-
-        history.extend([
-            services.user(raw),
-            {"role": "assistant", "content": answer}
-        ])
-
-        del history[:-8]
-
-        return send(bot, uid, answer)
+        send(bot, uid, answer)
 
     except Exception:
         LOG.exception(
@@ -1148,7 +1179,7 @@ def dispatch(bot, msg):
             uid
         )
 
-        return send(
+        send(
             bot,
             uid,
             "در پردازش پیام مشکلی پیش آمد. لطفاً دوباره تلاش کن."
@@ -1174,8 +1205,10 @@ def main():
     def voice_handler(message):
         try:
             handle_voice(bot, message)
+
         except Exception:
             LOG.exception("Voice processing failed")
+
             send(
                 bot,
                 message.chat.id,
@@ -1188,21 +1221,25 @@ def main():
     def text_handler(message):
         try:
             dispatch(bot, message)
+
         except Exception:
             LOG.exception("Text processing failed")
+
             send(
                 bot,
                 message.chat.id,
                 "در پردازش پیام مشکلی پیش آمد."
             )
 
+    import threading
+
     threading.Thread(
-        target=personal_reminder_worker,
+        target=reminder_worker,
         args=(bot,),
         daemon=True
     ).start()
 
-    print("DANABOT AI is running...")
+    LOG.info("DANABOT AI is running...")
 
     bot.infinity_polling(
         skip_pending=True,
